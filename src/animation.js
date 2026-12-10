@@ -28,13 +28,14 @@ const robotPose=extra=>({...ROBOT_GUARD,...extra});
 // Head targets and shaft pitch are authored together: the wrist stays inside the
 // arm's reach while the head clears the right shoulder before crossing overhead.
 const ROBOT_IMPACT=robotPose({pelvis:[-.025,1.04,.12],hipYaw:.035,chestYaw:.04,chestPitch:.28,chestRoll:-.035,headPitch:-.13,hammerHead:[0,GROUND_Y+HAMMER_SOLE,2.4],hammerPitch:.65,headTilt:0,leftHand:[1.05,1.45,.6]});
-const ROBOT_APEX=robotPose({pelvis:[-.055,1.14,-.055],hipYaw:-.07,chestYaw:-.10,chestPitch:-.12,chestRoll:.025,headPitch:.08,hammerHead:[0,4,.03],hammerPitch:-.80,headTilt:-.45,leftHand:[.9,1.86,.62]});
+const ROBOT_APEX=robotPose({pelvis:[-.055,1.14,-.055],hipYaw:-.07,chestYaw:-.10,chestPitch:-.12,chestRoll:.025,headPitch:.08,hammerHead:[-.42,4.05,-.22],hammerPitch:-.80,headTilt:-.80-ROBOT_IMPACT.hammerPitch,leftHand:[.9,1.86,.62]});
+const ROBOT_DROP_START=.90;
+const ROBOT_DROP_PATH=[ROBOT_APEX.hammerHead,[-.42,4.05,1.10],[-.20,2.0,2.7],ROBOT_IMPACT.hammerHead];
 const ROBOT_WINDUP=[
   [0,ROBOT_GUARD],
   [.20,robotPose({pelvis:[-.055,1.09,-.045],hipYaw:-.08,chestYaw:-.12,chestPitch:.02,chestRoll:.025,hammerHead:[-1.50,1.65,1.02],hammerPitch:-.25,headTilt:-.12,leftHand:[.98,1.48,.44]})],
-  [.64,robotPose({pelvis:[-.06,1.12,-.065],hipYaw:-.10,chestYaw:-.15,chestPitch:-.10,chestRoll:.045,headPitch:.06,hammerHead:[-1.50,3.80,.26],hammerPitch:-.80,headTilt:-.40,leftHand:[.94,1.74,.54]})],
-  [.88,ROBOT_APEX],
-  [.94,ROBOT_APEX],
+  [.58,robotPose({pelvis:[-.06,1.12,-.065],hipYaw:-.10,chestYaw:-.15,chestPitch:-.10,chestRoll:.045,headPitch:.06,hammerHead:[-1.50,3.80,.26],hammerPitch:-.80,headTilt:-.98,leftHand:[.94,1.74,.54]})],
+  [ROBOT_DROP_START,ROBOT_APEX],
   [C.robotWindup,ROBOT_IMPACT,'accelerate'],
 ];
 const ROBOT_RECOVERY=[
@@ -56,12 +57,14 @@ export function sampleFoxPose(state,t,contactYaw=0){
 }
 export function sampleRobotPose(state,t){
   const pose=state==='windup'?track(t,ROBOT_WINDUP):state==='strike'?robotPose({...ROBOT_IMPACT,pelvis:[...ROBOT_IMPACT.pelvis]}):state==='recover'?track(t,ROBOT_RECOVERY):robotPose({pelvis:[...ROBOT_GUARD.pelvis]});
-  if(state==='windup'&&t>.94){
-    const u=clamp((t-.94)/(C.robotWindup-.94))**2,v=1-u;
-    // An overhead arc accelerates forward, then down into the existing impact instant.
+  if(state==='windup'&&t>ROBOT_DROP_START){
+    const u=clamp((t-ROBOT_DROP_START)/(C.robotWindup-ROBOT_DROP_START))**2,v=1-u;
+    // Lock the head to the handle through the downswing so the striking face
+    // follows the same rotation and arrives flat at the existing impact instant.
     pose.hammerPitch=mix(ROBOT_APEX.hammerPitch,ROBOT_IMPACT.hammerPitch,smooth(u));
-    const points=[[0,4,.03],[0,4,1.20],[0,2.0,2.7],[0,GROUND_Y+HAMMER_SOLE,2.4]];
-    pose.hammerHead=[0,1,2].map(i=>v**3*points[0][i]+3*v*v*u*points[1][i]+3*v*u*u*points[2][i]+u**3*points[3][i]);
+    pose.headTilt=pose.hammerPitch-ROBOT_IMPACT.hammerPitch;
+    const [start,forward,down,impact]=ROBOT_DROP_PATH;
+    pose.hammerHead=start.map((value,i)=>v**3*value+3*v*v*u*forward[i]+3*v*u*u*down[i]+u**3*impact[i]);
   }
   return pose;
 }

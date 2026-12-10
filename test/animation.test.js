@@ -39,8 +39,15 @@ test('hammer reaches the ground at strike start and throughout the real damage w
 });
 test('windup rises overhead, descends in an arc, and recovery returns to guard',()=>{
  const {rig,anim}=setup('robot'),entity={x:0,z:0,angle:0,state:'windup',t:.94};anim.update(entity);assert.ok(point(rig.hammerHead).y>3.9);
+ const headRelativeToHandle=()=>rig.hammer.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(rig.hammerHead.getWorldQuaternion(new THREE.Quaternion()));
+ const lockedHead=headRelativeToHandle();
  let previous=Infinity;
- for(let t=.95;t<=C.robotWindup;t+=.01){entity.t=t;anim.update(entity);const p=point(rig.hammerHead),expected=sampleRobotPose('windup',t).hammerHead;assert.ok(p.y<previous);previous=p.y;close(p.x,expected[0],.005);close(p.y,expected[1],.005);close(p.z,expected[2],.005);}
+ for(let t=.95;t<=C.robotWindup;t+=.01){
+  entity.t=t;anim.update(entity);
+  const p=point(rig.hammerHead),expected=sampleRobotPose('windup',t).hammerHead;
+  assert.ok(p.y<previous);previous=p.y;close(p.x,expected[0],.005);close(p.y,expected[1],.005);close(p.z,expected[2],.005);
+  assert.ok(lockedHead.angleTo(headRelativeToHandle())<1e-6,'the striking face turns with the handle');
+ }
  entity.state='recover';entity.t=C.robotRecovery;anim.update(entity);const recovered=point(rig.hammerHead);
  entity.state='approach';entity.t=0;anim.update(entity);assert.ok(recovered.distanceTo(point(rig.hammerHead))<.001);
 });
@@ -81,16 +88,28 @@ test('PR-7 wrist tracks the shaft arc without IK reach clipping or body intersec
  const {OBB}=await import('three/addons/math/OBB.js');
  const box=(size,matrix)=>new OBB(new THREE.Vector3(),new THREE.Vector3(...size).multiplyScalar(.5)).applyMatrix4(matrix);
  for(const angle of [0,Math.PI/2,Math.PI,-Math.PI/2]){
-  const {rig,anim}=setup('robot'),entity={x:2,z:-3,angle,state:'approach',t:0};anim.reset(entity);anim.update(entity);
+  const {rig,anim}=setup('robot'),entity={x:2,z:-3,angle,state:'approach',t:0};
+  const headBounds=new THREE.Box3();
+  rig.hammerHead.children.forEach(part=>{
+   if(!part.isMesh)return;
+   part.geometry.computeBoundingBox();
+   headBounds.union(part.geometry.boundingBox);
+  });
+  const headCenter=headBounds.getCenter(new THREE.Vector3());
+  const headHalfSize=headBounds.getSize(new THREE.Vector3()).multiplyScalar(.5);
+  anim.reset(entity);anim.update(entity);
   let previous=null;
   for(const [state,duration] of [['windup',C.robotWindup],['strike',C.robotActive],['recover',C.robotRecovery]]){
    for(let i=0;i<=Math.ceil(duration*240);i++){
     const t=Math.min(i/240,duration);Object.assign(entity,{state,t});anim.update(entity,{dt:1/240});
     const pose=sampleRobotPose(state,t),head=local(rig,rig.hammerHead);
     assert.ok(head.distanceTo(new THREE.Vector3(...pose.hammerHead))<1e-6,`${state} ${t}: unreachable wrist`);
-    const hammer=box([1.25,.71,.95],rig.hammerHead.matrixWorld);
+    const hammer=new OBB(new THREE.Vector3(),headHalfSize.clone()).applyMatrix4(rig.hammerHead.matrixWorld);
+    rig.hammerHead.localToWorld(hammer.center.copy(headCenter));
     assert.ok(!hammer.intersectsOBB(box([1.5,1.13,.92],rig.chest.matrixWorld)),`${state} ${t}: hammer in torso`);
     assert.ok(!hammer.intersectsOBB(box([.91,.45,.68],rig.head.matrixWorld)),`${state} ${t}: hammer in skull`);
+    const lowestPoint=new THREE.Box3().setFromObject(rig.hammerHead,true).min.y;
+    assert.ok(lowestPoint>=GROUND_Y-1e-6,`${state} ${t}: striking face below the floor`);
     for(let z=0;z<HAMMER_SHAFT;z+=.06){
      const p=rig.chest.worldToLocal(rig.hammer.localToWorld(new THREE.Vector3(0,0,z)));
      assert.ok(!(Math.abs(p.x)<.82&&p.y>-.56&&p.y<.7&&Math.abs(p.z)<.53),`${state} ${t}: handle in torso`);
