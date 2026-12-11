@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {Combat,C,dist,sectorHits,wrap} from '../src/combat.js';
+import {Combat,C,dist,sectorHits,pulseRadius} from '../src/combat.js';
 const tick=(g,seconds,input={})=>{for(let t=0;t<seconds;t+=1/120)g.update(1/120,input)};
 function fixture(){const events=[];const g=new Combat((type,data)=>events.push({type,data}));g.start();g.player.x=0;g.player.z=2.5;g.player.angle=Math.PI;g.robot.x=0;g.robot.z=0;g.robot.angle=0;g.robot.cd=100;return{g,events};}
 test('range and facing distinguish hits, misses, and target edges',()=>{
@@ -41,7 +41,42 @@ test('a distance-based strategy can defeat the robot without taking damage',()=>
   if(r.state==='recover'&&r.t<1.15){move=d>2.4?1:0;attack=d<2.65;}
   else if(r.state==='windup'||r.state==='strike'||r.state==='recover'){move=d<4.1?-1:0;}
   else{move=d>3.2?1:d<3.1?-1:0;}
-  g.update(1/120,{x:Math.sin(a)*move,z:Math.cos(a)*move,angle:a,attack});
+  // Cross the warned wave on the way back in during the overheated phase.
+  const wave=g.pulse;
+  const nearFront=wave&&wave.age>C.pulseDelay-.13&&!wave.crossed&&dist(p,wave)-pulseRadius(wave.age)<1.1;
+  if(wave&&!wave.crossed){attack=false;move=nearFront?1:0;}
+  g.update(1/120,{x:Math.sin(a)*move,z:Math.cos(a)*move,angle:a,attack,dodge:nearFront});
  }
  assert.equal(g.mode,'won');assert.equal(g.player.hp,100);assert.ok(g.hits>=6);
+});
+
+test('late dodge inside the slam earns exactly one counter during the opening',()=>{
+ const {g,events}=fixture();
+ Object.assign(g.robot,{state:'strike',t:0});
+ Object.assign(g.player,{state:'dodge',t:.07,dz:-1});
+ tick(g,.36);assert.ok(g.counterReady);assert.equal(g.player.hp,100);
+ tick(g,.93,{attack:true,angle:Math.PI});
+ assert.deepEqual(events.filter(e=>e.type==='robot-hit').map(e=>e.data.damage),[45,30]);
+ assert.equal(g.counters,1);assert.equal(g.counterReady,false);
+});
+test('early, distant and missed opportunities do not carry a counter to the next swing',()=>{
+ for(const [age,distance] of [[.23,2.4],[.08,5],[.08,2.4]]){
+  const {g}=fixture();g.robot.state='strike';Object.assign(g.player,{z:distance,state:'dodge',t:age});
+  tick(g,.24);assert.equal(g.counterReady,age===.08&&distance===2.4);
+  tick(g,C.robotRecovery+.15);assert.equal(g.counterReady,false);
+ }
+});
+test('charged slam telegraphs at windup and only the arriving wave can deal damage',()=>{
+ const {g,events}=fixture();g.robot.hp=90;g.robot.cd=0;tick(g,.5);assert.ok(g.robot.charged);
+ tick(g,.68);assert.ok(g.pulse);
+ const center={...g.pulse};Object.assign(g.player,{x:center.x+2.7,z:center.z});
+ const hp=g.player.hp;tick(g,C.pulseDelay+.45);assert.equal(g.player.hp,hp);
+ tick(g,.35);assert.equal(g.player.hp,hp-16);
+ tick(g,.5);assert.equal(events.filter(e=>e.type==='player-hit'&&e.data.source==='pulse').length,1);assert.equal(g.pulse,null);
+ g.start();assert.equal(g.robot.charged,false);assert.equal(g.counterReady,false);
+});
+test('crossing the wave during a dodge protects for the whole crossing',()=>{
+ const {g}=fixture();g.pulse={x:0,z:0,age:C.pulseDelay+.42,crossed:false};
+ Object.assign(g.player,{z:2,state:'dodge',t:.055,dz:-1});tick(g,.28);
+ assert.equal(g.pulse.crossed,true);assert.equal(g.player.hp,100);
 });

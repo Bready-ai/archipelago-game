@@ -4,6 +4,9 @@ import * as THREE from 'three';
 export const GROUND_Y=.085;
 export const HAMMER_SHAFT=1.45;
 export const HAMMER_SOLE=.355;
+export const HAMMER_MOUNT_ANGLE=.82;
+export const HAMMER_REAR_GRIP=-.32;
+export const HAMMER_BRACE_X=.54;
 export const SWORD_TIP=1.36;
 export function createActors({materials:M,geometries:G,makeSign}) {
   const group=(parent,x=0,y=0,z=0)=>{const g=new THREE.Group();g.position.set(x,y,z);parent?.add(g);return g;};
@@ -13,13 +16,16 @@ export function createActors({materials:M,geometries:G,makeSign}) {
   function pressHammer(hand){
     const hammer=group(hand);
     hammer.name='press-hammer';
-    const shaft=mesh(G.cyl,M.metal,hammer,0,0,.68,.085,1.30,.085);
-    const grip=mesh(G.cyl,M.dark,hammer,0,0,0,.116,.44,.116);
-    const pommel=mesh(G.cyl,M.rust,hammer,0,0,-.22,.13,.08,.13);
+    const shaft=mesh(G.cyl,M.cream,hammer,0,0,.68,.085,1.30,.085);
+    const grip=mesh(G.cyl,M.dark,hammer,0,0,-.09,.116,.55,.116);
+    const pommel=mesh(G.cyl,M.rust,hammer,0,0,-.37,.13,.08,.13);
     for(const piece of [shaft,grip,pommel])piece.rotation.x=Math.PI/2;
-    box(M.cream,hammer,0,.078,.69,.07,.026,.81);
+    const crossbar=mesh(G.cyl,M.cream,hammer,.30,0,HAMMER_REAR_GRIP,.074,.68,.074);
+    crossbar.rotation.z=Math.PI/2;
+    const collar=mesh(G.cyl,M.rust,hammer,0,0,1.14,.11,.14,.11);
+    collar.rotation.x=Math.PI/2;
 
-    // The fork stays with the handle as the head rotates about its pin.
+    // The steel eye and the striking face rotate with the shaft.
     const pivot=group(hammer,0,0,HAMMER_SHAFT);
     const pin=mesh(G.cyl,M.cream,pivot,0,0,0,.10,.72,.10);
     pin.rotation.z=Math.PI/2;
@@ -27,6 +33,7 @@ export function createActors({materials:M,geometries:G,makeSign}) {
     for(const x of [-.29,.29])box(M.rust,pivot,x,0,-.06,.105,.23,.27);
 
     const hammerHead=group(pivot);
+    hammerHead.rotation.x=-HAMMER_MOUNT_ANGLE;
     function section(material,profile){
       const points=profile.map(([radius,height])=>new THREE.Vector2(radius,height));
       const geometry=new THREE.LatheGeometry(points,8,Math.PI/8);

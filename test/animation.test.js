@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import {createActors,GROUND_Y,HAMMER_SHAFT} from '../src/actors.js';
+import {createActors,GROUND_Y,HAMMER_SHAFT,HAMMER_BRACE_X,HAMMER_REAR_GRIP} from '../src/actors.js';
 import {ActorAnimator,sampleRobotPose,recoilEnvelope,localDirection} from '../src/animation.js';
 import {Combat,C} from '../src/combat.js';
 
@@ -50,6 +50,22 @@ test('windup rises overhead, descends in an arc, and recovery returns to guard',
  }
  entity.state='recover';entity.t=C.robotRecovery;anim.update(entity);const recovered=point(rig.hammerHead);
  entity.state='approach';entity.t=0;anim.update(entity);assert.ok(recovered.distanceTo(point(rig.hammerHead))<.001);
+});
+test('hammer turns over the wrist and the torso leads the release',()=>{
+ const apex=sampleRobotPose('windup',.81),release=sampleRobotPose('windup',.94);
+ assert.ok(apex.hammerHead[2]<apex.grip[2]-.5);
+ assert.ok(release.hipYaw-apex.hipYaw>.25&&release.hammerHead[1]>3.9);
+ const pitch=t=>sampleRobotPose('windup',t).hammerPitch;
+ assert.ok(pitch(1.15)-pitch(1.10)>2*(pitch(.95)-pitch(.90)));
+});
+test('second claw grasps the crossbar under load, including incoming hit recoil',()=>{
+ const {rig,anim}=setup('robot');
+ for(const [x,z] of [[1,0],[-1,0],[0,1],[0,-1]])for(const [state,t] of [['strike',.20],['recover',0],['recover',.12],['recover',.26]]){
+  anim.hit(x,z,.22);anim.reaction.age=.065;
+  anim.update({x:-2,z:3,angle:1.9,state,t});
+  const handle=rig.hammer.localToWorld(new THREE.Vector3(HAMMER_BRACE_X,0,HAMMER_REAR_GRIP));
+  assert.ok(point(rig.left.hand).distanceTo(handle)<.001, [x,z,state,t,point(rig.left.hand).distanceTo(handle)].join(' '));
+ }
 });
 test('directional gait follows forward, backward and lateral movement without moving the game entity',()=>{
  for(const [dx,dz,angle] of [[0,.06,0],[0,-.06,0],[.06,0,0],[0,.06,Math.PI/2]]){
@@ -110,8 +126,10 @@ test('PR-7 wrist tracks the shaft arc without IK reach clipping or body intersec
     assert.ok(!hammer.intersectsOBB(box([.91,.45,.68],rig.head.matrixWorld)),`${state} ${t}: hammer in skull`);
     const lowestPoint=new THREE.Box3().setFromObject(rig.hammerHead,true).min.y;
     assert.ok(lowestPoint>=GROUND_Y-1e-6,`${state} ${t}: striking face below the floor`);
-    for(let z=0;z<HAMMER_SHAFT;z+=.06){
+    for(let z=-.41;z<HAMMER_SHAFT;z+=.06){
      const p=rig.chest.worldToLocal(rig.hammer.localToWorld(new THREE.Vector3(0,0,z)));
+     const skull=rig.head.worldToLocal(rig.hammer.localToWorld(new THREE.Vector3(0,0,z)));
+     assert.ok(!(Math.abs(skull.x)<.52&&Math.abs(skull.y)<.31&&Math.abs(skull.z)<.41),`${state} ${t}: handle in skull`);
      assert.ok(!(Math.abs(p.x)<.82&&p.y>-.56&&p.y<.7&&Math.abs(p.z)<.53),`${state} ${t}: handle in torso`);
     }
     const joints=[rig.right.upper,rig.right.lower,rig.left.upper,rig.left.lower,...rig.legs.flatMap(l=>[l.upper,l.lower])].map(n=>n.quaternion.clone());
