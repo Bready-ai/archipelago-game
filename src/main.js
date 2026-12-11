@@ -1,11 +1,12 @@
 import * as THREE from 'three';
-import { Combat, C, dist, wrap, sectorHits } from './combat.js';
+import { Combat, C, dist, wrap, sectorHits, pulseRadius } from './combat.js';
 import { createMobileControls, assistedAim } from './mobile-controls.js';
 import { chooseQuality, renderRatio } from './quality.js';
 import { createGameRenderer } from './renderer.js';
 import { createActors,GROUND_Y } from './actors.js';
 import { ActorAnimator } from './animation.js';
-import { ContactEffects } from './contact-effects.js';
+import { createHammerDebug } from './hammer-debug.js';
+import { ContactEffects, createHammerTrail } from './contact-effects.js';
 import '@fontsource-variable/manrope';
 import '@fontsource/russo-one/cyrillic-400.css';
 import '@fontsource/russo-one/latin-400.css';
@@ -127,6 +128,8 @@ const pShadow=contact(.56,'#142e25',.27),rShadow=contact(1.15,'#142e25',.3);
 const actors=createActors({materials:M,geometries:geo,makeSign:sign});
 const fox=actors.fox.root,robot=actors.robot.root,robotPaint=actors.robot.paint;scene.add(fox,robot);
 const foxAnimator=new ActorAnimator(actors.fox,'fox'),robotAnimator=new ActorAnimator(actors.robot,'robot');
+const hammerTrail=createHammerTrail(actors.robot);
+const hammerDebug=createHammerDebug(scene,actors.robot);
 // Ground-space cues use the same sector shape and distances as collision checks.
 function sectorGeometry(inner,outer,half,segments=40){const verts=[];for(let i=0;i<segments;i++){const a=-half+i/segments*half*2,b=-half+(i+1)/segments*half*2;verts.push(Math.sin(a)*inner,0,Math.cos(a)*inner,Math.sin(a)*outer,0,Math.cos(a)*outer,Math.sin(b)*outer,0,Math.cos(b)*outer,Math.sin(a)*inner,0,Math.cos(a)*inner,Math.sin(b)*outer,0,Math.cos(b)*outer,Math.sin(b)*inner,0,Math.cos(b)*inner);}const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(verts,3));g.computeVertexNormals();return g;}
 function cue(g,color,opacity){const o=new THREE.Mesh(g,new THREE.MeshBasicMaterial({color,transparent:true,opacity,side:THREE.DoubleSide,depthWrite:false}));o.position.y=.115;scene.add(o);return o;}
@@ -136,6 +139,32 @@ const contactFX=new ContactEffects(scene,quality,geo,sectorGeometry);
 const warning=cue(sectorGeometry(.94,C.robotRange,C.robotHalfAngle),'#db7947',.17);
 const warningEdge=cue(sectorGeometry(C.robotRange-.05,C.robotRange,C.robotHalfAngle),'#ffb36c',.8);
 const robotRing=cue(new THREE.RingGeometry(1.02,1.055,60),'#d0a35c',.5);robotRing.rotation.x=-Math.PI/2;
+// A broken perimeter previews the reach; the solid moving band alone can hit.
+const perimeter=[];
+for(let i=0;i<=96;i++){
+  const angle=i*2*Math.PI/96;
+  perimeter.push(new THREE.Vector3(C.pulseRange*Math.sin(angle),0,C.pulseRange*Math.cos(angle)));
+}
+const pulseLimit=new THREE.Line(new THREE.BufferGeometry().setFromPoints(perimeter),
+  new THREE.LineDashedMaterial({color:'#ffbd82',dashSize:.40,gapSize:.24,transparent:true,opacity:.65,depthWrite:false}));
+pulseLimit.computeLineDistances();scene.add(pulseLimit);
+const pulseFront=cue(new THREE.RingGeometry(1-C.pulseBand,1+C.pulseBand,80),'#ffbd68',.9);
+pulseFront.rotation.x=-Math.PI/2;
+function drawPulse(r,pulse,visible){
+  const aiming=visible&&r.charged&&r.state==='windup';
+  pulseLimit.visible=visible&&(aiming||!!pulse);
+  pulseFront.visible=visible&&!!pulse;
+  if(!pulseLimit.visible)return;
+  const x=pulse?.x??r.x+Math.sin(r.angle)*2.4,z=pulse?.z??r.z+Math.cos(r.angle)*2.4;
+  pulseLimit.position.set(x,.126,z);
+  pulseLimit.material.opacity=aiming?.36:.60;
+  if(pulse){
+    const charging=pulse.age<C.pulseDelay;
+    pulseFront.position.set(x,.132,z);
+    pulseFront.scale.setScalar(charging?.28+.13*Math.sin(Math.PI*3*pulse.age/C.pulseDelay)**2:pulseRadius(pulse.age));
+    pulseFront.material.color.set(charging?'#fff1c1':'#ff9b43');
+  }
+}
 const cursor=new THREE.Group();const cursorMat=new THREE.MeshBasicMaterial({color:'#d3e0bb',transparent:true,opacity:.8});for(let i=0;i<4;i++){const t=new THREE.Mesh(new THREE.BoxGeometry(.1,.012,.025),cursorMat);t.position.set(Math.cos(i*Math.PI/2)*.19,0,Math.sin(i*Math.PI/2)*.19);t.rotation.y=i*Math.PI/2;cursor.add(t);}scene.add(cursor);
 const dustCount=quality.dustCount,dustPositions=new Float32Array(dustCount*3);for(let i=0;i<dustCount;i++){dustPositions[i*3]=(rand()-.5)*23;dustPositions[i*3+1]=.5+rand()*6;dustPositions[i*3+2]=(rand()-.5)*18;}const dustGeo=new THREE.BufferGeometry();dustGeo.setAttribute('position',new THREE.BufferAttribute(dustPositions,3));const dust=new THREE.Points(dustGeo,new THREE.PointsMaterial({color:'#d9d7a4',size:.035,transparent:true,opacity:.42,depthWrite:false}));scene.add(dust);
 
@@ -161,6 +190,10 @@ function sound(type){
     if(type==='hit'){[920,1370,2170].forEach((f,i)=>tone(f,f*.83,.13+i*.025,.025/(i+1)));noise(.075,.045,2400,'bandpass');return;}
     if(type==='slam'){tone(65,26,.25,.10,'triangle');tone(170,115,.17,.025);noise(.18,.09,480);return;}
     if(type==='player-hit'){tone(95,38,.21,.07,'triangle');noise(.13,.065,1100);return;}
+    if(type==='perfect'){tone(490,980,.19,.05);tone(740,1480,.21,.028);return;}
+    if(type==='counter'){tone(120,50,.19,.08,'triangle');tone(1600,680,.25,.032);return;}
+    if(type==='charge'){tone(150,560,.48,.034,'triangle');return;}
+    if(type==='hammer-swing'){noise(.12,.066,740,'bandpass');return;}
     if(type==='swing'){noise(.11,.055,1700,'bandpass');return;}
     const cfg={windup:[80,145,.65,.024,'sawtooth'],lock:[320,250,.08,.022,'square'],dodge:[250,550,.09,.022,'sine'],win:[360,720,.6,.045,'sine']}[type];
     if(cfg)tone(...cfg);
@@ -179,17 +212,22 @@ const game=new Combat((type,data)=>{
     robotAnimator.hit(dx/length*.8+Math.cos(tangent)*.35,dz/length*.8-Math.sin(tangent)*.35,data.vulnerable?.22:.16);
     contactPoint.set(r.x-dx/length*C.robotRadius,1.28,r.z-dz/length*C.robotRadius);
     contactFX.burst(contactPoint,data.vulnerable?'#f2e7b1':'#f7c475',data.vulnerable?16:11,1,{x:dx/length,z:dz/length});
-    floating('−'+data.damage,data.x,data.z,data.vulnerable?'#d8f2a6':'#f5d5a1');robotFlash=.13;shake=data.vulnerable?.055:.035;hitstop=.055;contactSource='sword';sound('hit');
+    floating((data.counter?'КОНТРУДАР −':'−')+data.damage,data.x,data.z,data.counter?'#94ffdf':data.vulnerable?'#d8f2a6':'#f5d5a1');robotFlash=.13;shake=data.vulnerable?.055:.035;hitstop=.055;contactSource='sword';sound('hit');if(data.counter)sound('counter');
   }else if(type==='player-hit'){
     const p=game.player,r=game.robot;foxAnimator.hit(p.x-r.x,p.z-r.z,.38);
     contactPoint.set(p.x,.85,p.z);contactFX.burst(contactPoint,'#d6ba94',7,.65,{x:0,z:0},true);
-    floating('−34',data.x,data.z,'#f1a980');playerFlash=.18;shake=.12;hitstop=.085;contactSource='hammer';sound(type);
+    floating('−'+data.damage,data.x,data.z,'#f1a980');playerFlash=.18;shake=.12;hitstop=.085;contactSource='hammer';sound(type);
   }else if(type==='swing'){
     const p=game.player,r=game.robot;foxAnimator.aimStrike(sectorHits(p,p.attackAngle,C.attackRange,C.attackHalfAngle,r,C.robotRadius)?wrap(Math.atan2(r.x-p.x,r.z-p.z)-p.attackAngle):0);
     contactFX.resetTrail();pendingSwoosh=true;
   }
   else if(type==='miss')floating('ПРОМАХ',data.x,data.z,'#d0d1b5',true);
   else if(type==='slam'){contactFX.slam(game.robot,game.robot.angle,contactPoint.set(data.x,GROUND_Y+.02,data.z));shake=.10;sound(type);}
+  else if(type==='perfect'){
+    floating('ТОЧНОЕ УКЛОНЕНИЕ',data.x,data.z,'#94ffdf',true);sound(type);
+    contactFX.burst(contactPoint.set(data.x,.6,data.z),'#94ffdf',8,.65);
+  }
+  else if(type==='windup'&&data.charged)sound('charge');
   else if(type==='evade')floating('УКЛОНЕНИЕ',data.x,data.z,'#bce0c0',true);
   else if(type==='win'||type==='lose'){outcomeTime=0;if(type==='win')sound('win');updatePanels();}
   else sound(type);
@@ -206,9 +244,9 @@ function updatePanels(){
   mobile.setEnabled(game.mode==='playing');
   $('briefing').classList.toggle('hidden',game.mode!=='intro');$('enemy-hud').classList.toggle('hidden',game.mode==='intro');$('pause-panel').classList.toggle('hidden',game.mode!=='paused');
   const done=game.mode==='won'||game.mode==='lost';$('result').classList.toggle('hidden',!done);$('pause').textContent=game.mode==='paused'?'>':'II';$('pause').setAttribute('aria-label',game.mode==='paused'?'Продолжить':'Пауза');
-  if(done){const won=game.mode==='won';$('result-title').textContent=won?'Тишина.':'Ещё не конец.';$('result-eyebrow').textContent=won?'СМОТРИТЕЛЬ ОСТАНОВЛЕН':'ЛИС ПАЛ В СХВАТКЕ';$('result-copy').textContent=won?'В старом дворе снова слышен ветер.':'Дай роботу закончить замах. Атакуй, когда он восстанавливается.';$('result-stats').replaceChildren();for(const [v,label] of [[Math.round(game.elapsed)+' с','время'],[game.hits,'попаданий']]){const s=document.createElement('span'),b=document.createElement('b');b.textContent=v;s.append(b,document.createTextNode(label));$('result-stats').appendChild(s);}}
+  if(done){const won=game.mode==='won';$('result-title').textContent=won?'Тишина.':'Ещё не конец.';$('result-eyebrow').textContent=won?'СМОТРИТЕЛЬ ОСТАНОВЛЕН':'ЛИС ПАЛ В СХВАТКЕ';$('result-copy').textContent=won?'В старом дворе снова слышен ветер.':'Дай роботу закончить замах. Атакуй, когда он восстанавливается.';$('result-stats').replaceChildren();for(const [v,label] of [[Math.round(game.elapsed)+' с','время'],[game.hits,'попаданий'],[game.counters,'контрударов']]){const s=document.createElement('span'),b=document.createElement('b');b.textContent=v;s.append(b,document.createTextNode(label));$('result-stats').appendChild(s);}}
 }
-function start(){mobile.reset();keys.clear();attackPressed=dodgePressed=false;game.start();resetActors();sound('dodge');updatePanels();}
+function start(){if(hammerDebug)return;mobile.reset();keys.clear();attackPressed=dodgePressed=false;game.start();resetActors();sound('dodge');updatePanels();}
 function pause(){game.pause();mobile.reset();keys.clear();attackPressed=dodgePressed=false;updatePanels();}
 $('start').onclick=start;$('again').onclick=start;$('restart').onclick=start;$('resume').onclick=pause;$('pause').onclick=pause;
 $('sound').onclick=()=>{muted=!muted;$('sound').textContent=muted?'♩':'♪';$('sound').style.opacity=muted?'.45':'1';$('sound').setAttribute('aria-label',muted?'Включить звук':'Выключить звук');if(!muted)sound('dodge');};
@@ -225,16 +263,19 @@ let landscape=innerWidth>=innerHeight;
 window.addEventListener('resize',()=>{const next=innerWidth>=innerHeight;if(next!==landscape){mobile.reset();if(game.mode==='playing')pause();landscape=next;}resize();});resize();updatePanels();
 function project(x,y,z){const v=new THREE.Vector3(x,y,z).project(camera);return{x:(v.x*.5+.5)*innerWidth,y:(-.5*v.y+.5)*innerHeight};}
 function syncHUD(){const p=game.player,r=game.robot;ui.playerHp.innerHTML=p.hp+' <small>/ 100</small>';ui.robotHp.textContent=r.hp+' / 180';ui.playerFill.style.width=p.hp+'%';ui.robotFill.style.width=(r.hp/180*100)+'%';
- const states={approach:'СБЛИЖЕНИЕ',windup:r.locked?'УДАР СКОРО • УХОДИ С ЛИНИИ':'ЗАМАХ • НАПРАВЛЕНИЕ МЕНЯЕТСЯ',strike:'ТЯЖЁЛЫЙ УДАР',recover:'ВОССТАНОВЛЕНИЕ • БРОНЯ РАСКРЫТА',dead:'СИГНАЛ ПОТЕРЯН'};ui.robotState.textContent=states[r.state];ui.robotState.style.color=r.state==='recover'?'#c9e8a6':r.state==='windup'?'#f0bb83':'#b8b999';ui.robotFill.style.background=r.state==='recover'?'#b0cf92':'#bf8c5b';
+ const states={approach:'СБЛИЖЕНИЕ',windup:r.locked?'УДАР СКОРО • УХОДИ С ЛИНИИ':'ЗАМАХ • НАПРАВЛЕНИЕ МЕНЯЕТСЯ',strike:'ТЯЖЁЛЫЙ УДАР',recover:'ВОССТАНОВЛЕНИЕ • БРОНЯ РАСКРЫТА',dead:'СИГНАЛ ПОТЕРЯН'};ui.robotState.textContent=r.charged&&r.state==='windup'?'ПЕРЕГРЕВ · ПОСЛЕ УДАРА БУДЕТ ВОЛНА':states[r.state];ui.robotState.style.color=r.state==='recover'?'#c9e8a6':r.state==='windup'?'#f0bb83':'#b8b999';ui.robotFill.style.background=r.state==='recover'?'#b0cf92':'#bf8c5b';
  $('touch-dodge').classList.toggle('cooldown',p.cd>0);$('touch-dodge').style.setProperty('--cooldown',Math.max(0,1-p.cd/C.dodgeCooldown));
  const ready=p.cd<=0;ui.dodgeText.textContent=ready?'Уклонение готово':'Уклонение · '+p.cd.toFixed(1)+' с';ui.dodgeDot.style.background=ready?'#a8d6a2':'#777e68';
  const distance=Math.max(0,dist(p,r)-C.robotRadius);let title='ВЫБЕРИ МОМЕНТ',text='Уклоняйся. Затем сближайся.';
  if(game.mode==='playing'){if(r.state==='recover'){title='ОКНО ДЛЯ УДАРА';text='Броня раскрыта · повышенный урон';}else if(r.state==='windup'||r.state==='strike'){title=r.locked?'НАПРАВЛЕНИЕ ЗАФИКСИРОВАНО':'ТЯЖЁЛЫЙ ЗАМАХ';text='Выйди из сектора или уклонись.';}else {title=distance<=C.attackRange?'В ПРЕДЕЛАХ УДАРА':'ДЕРЖИ ДИСТАНЦИЮ';text='До корпуса '+distance.toFixed(1)+' м · удар '+C.attackRange.toFixed(2)+' м';}}
+ if(game.counterReady){title='КОНТРУДАР ГОТОВ';text='Попади клинком, пока молот внизу.';}
+ else if(game.pulse){title='УДАРНАЯ ВОЛНА';text='За пунктиром безопасно. Внутри — уклонись сквозь кольцо.';}
  ui.hintTitle.textContent=title;ui.hintText.textContent=text;
- ui.label.classList.toggle('hidden',r.state!=='recover'||game.mode!=='playing');if(r.state==='recover'){const s=project(r.x,3.45,r.z);ui.label.style.left=s.x+'px';ui.label.style.top=s.y+'px';ui.label.textContent='УЯЗВИМ · '+Math.max(0,C.robotRecovery-r.t).toFixed(1)+' с';}
+ ui.label.classList.toggle('hidden',r.state!=='recover'||game.mode!=='playing');if(r.state==='recover'){const s=project(r.x,3.45,r.z);ui.label.style.left=s.x+'px';ui.label.style.top=s.y+'px';ui.label.textContent=(game.counterReady?'КОНТРУДАР · ':'УЯЗВИМ · ')+Math.max(0,C.robotRecovery-r.t).toFixed(1)+' с';}
 }
 let last=performance.now(),accumulator=0,visualTime=0,hudTimer=0;const step=1/120;
 window.addEventListener('pustosh:fatal',()=>{if(game.mode==='playing')pause();});
+const focus=new THREE.Vector3(),desiredFocus=new THREE.Vector3();
 function frame(now){if(boot.failed)return;requestAnimationFrame(frame);const rawDt=(now-last)/1000,dt=Math.min(rawDt,.1);last=now;visualTime+=dt;
  if(game.mode==='playing'&&!document.hidden&&rawDt<.2){qualityWindow+=rawDt;qualityFrames++;qualityCooldown-=rawDt;
   if(qualityWindow>=3){const fps=qualityFrames/qualityWindow;
@@ -254,6 +295,7 @@ function frame(now){if(boot.failed)return;requestAnimationFrame(frame);const raw
  const beforeTime=game.time;
  const frozen=Math.min(hitstop,dt);hitstop=Math.max(0,hitstop-frozen);accumulator+=dt-frozen;
  let first=true;
+ if(hammerDebug)accumulator=0;
  while(accumulator>=step){
    game.update(step,{...input,attack:first&&attack,dodge:first&&dodgePressed});
    if(first){attackPressed=false;dodgePressed=false;}first=false;accumulator-=step;
@@ -264,8 +306,9 @@ function frame(now){if(boot.failed)return;requestAnimationFrame(frame);const raw
  if(game.mode==='won'||game.mode==='lost')outcomeTime+=dt;
  const poseOptions={dt:simDt,clock:game.time,deathAge:outcomeTime,advanceRecoil:hitstop<=0};
  foxAnimator.update(p,{...poseOptions,contactHold:hitstop>0&&contactSource==='sword'});
- robotAnimator.update(r,poseOptions);
- fox.visible=true;
+ if(hammerDebug)hammerDebug.update(game.mode==='paused'?0:dt);else robotAnimator.update(r,poseOptions);
+ const hammerPose=hammerDebug?.snapshot()??r;hammerTrail(hammerPose.state,hammerPose.t);
+ fox.visible=!hammerDebug;
  if(pendingSwoosh&&p.state==='attack'&&p.t>=.11){sound('swing');pendingSwoosh=false;}
  M.eye.emissiveIntensity=r.state==='dead'?.05:r.state==='windup'?1.8:1.5;
  robotFlash=Math.max(0,robotFlash-dt);playerFlash=Math.max(0,playerFlash-dt);robotPaint.emissive.set(robotFlash>0?'#c6ad72':'#000000');robotPaint.emissiveIntensity=robotFlash>0?.7:0;M.coat.emissive.set(playerFlash>0?'#d7b295':'#000000');M.coat.emissiveIntensity=playerFlash>0?.8:0;
@@ -276,21 +319,32 @@ function frame(now){if(boot.failed)return;requestAnimationFrame(frame);const raw
  for(const o of [warning,warningEdge]){o.visible=telegraph;o.position.x=r.x;o.position.z=r.z;o.rotation.y=r.angle;}
  warning.material.opacity=r.state==='strike'?.5:.09+.14*Math.min(1,r.t/C.robotWindup);warningEdge.material.opacity=r.state==='strike'?.95:r.locked?.65+Math.sin(visualTime*20)*.2:.42;warning.material.color.set(r.locked?'#e99551':'#ce9959');
  robotRing.position.x=r.x;robotRing.position.z=r.z;robotRing.visible=r.hp>0;robotRing.material.color.set(r.state==='recover'?'#b6e299':'#c79c5b');robotRing.material.opacity=r.state==='recover'?.8:.32;
+ drawPulse(r,game.pulse,active&&!hammerDebug);
  cursor.position.set(aim.x,.12,aim.z);cursor.visible=active&&!touchMode&&Math.abs(aim.x)<9&&Math.abs(aim.z)<7;
  contactFX.update(game.mode==='paused'?0:dt,{fox:actors.fox,player:p,clock:game.time});
  for(let i=floaters.length-1;i>=0;i--){const f=floaters[i];f.t+=dt;const s=project(f.x,2+f.t*.7,f.z);f.el.style.left=s.x+'px';f.el.style.top=s.y+'px';f.el.style.opacity=Math.min(1,(f.life-f.t)*3);if(f.t>=f.life){f.el.remove();floaters.splice(i,1);}}
  for(let i=0;i<dustCount;i++){dustPositions[i*3]+=.07*dt;dustPositions[i*3+1]+=.025*dt;if(dustPositions[i*3]>12)dustPositions[i*3]=-12;}dustGeo.attributes.position.needsUpdate=true;
- shake*=Math.exp(-dt*16);camera.position.copy(cameraBase);if(shake>.002&&active){camera.position.x+=Math.sin(visualTime*76)*shake*.6;camera.position.y+=Math.sin(visualTime*91)*shake*.4;}camera.lookAt(cameraTarget);
+ // Keep both silhouettes readable during the duel and open up when they separate.
+ const fighting=game.mode!=='intro'||!!hammerDebug;
+ const distance=hammerDebug?3:dist(p,r),ease=1-Math.exp(-dt*4);
+ const zoom=fighting?THREE.MathUtils.clamp(18/(8.2+distance*.62),1,1.78):1;
+ desiredFocus.set(fighting&&!hammerDebug?(p.x+r.x)*.5:0,fighting?1.64:0,fighting&&!hammerDebug?(p.z+r.z)*.5:0);
+ focus.lerp(desiredFocus,ease);camera.zoom=THREE.MathUtils.lerp(camera.zoom,zoom,ease);camera.updateProjectionMatrix();
+ shake*=Math.exp(-dt*16);camera.position.copy(cameraBase).add(focus);
+ if(shake>.002&&active){camera.position.x+=Math.sin(visualTime*76)*shake*.6;camera.position.y+=Math.sin(visualTime*91)*shake*.4;}
+ camera.lookAt(desiredFocus.copy(cameraTarget).add(focus));camera.updateMatrixWorld();
+
  hudTimer+=dt;if(hudTimer>.07){syncHUD();hudTimer=0;}
  if(!boot.report.ready)boot.setStage('first-frame');
+ if(hammerDebug){warning.visible=warningEdge.visible=robotRing.visible=rShadow.visible=pShadow.visible=cursor.visible=false;}
  renderer.render(scene,camera);
  if(!boot.report.ready)boot.markReady();
 }
 requestAnimationFrame(frame);
 // Read-only observability for QA; gameplay remains driven by regular mouse/keyboard events.
-window.__combatSnapshot=()=>({mode:game.mode,player:{...game.player},robot:{...game.robot},hits:game.hits,misses:game.misses,dodges:game.dodges,elapsed:game.elapsed,mobile:{touchMode,movement:{...mobile.movement},attackHeld:mobile.attackHeld},quality:{pixelRatio:renderer.getPixelRatio(),shadows:renderer.shadowMap.enabled},drawCalls:renderer.info.render.calls});
+window.__combatSnapshot=()=>({mode:game.mode,player:{...game.player},robot:{...game.robot},hits:game.hits,misses:game.misses,dodges:game.dodges,counterReady:game.counterReady,counters:game.counters,pulse:game.pulse?{...game.pulse}:null,elapsed:game.elapsed,mobile:{touchMode,movement:{...mobile.movement},attackHeld:mobile.attackHeld},quality:{pixelRatio:renderer.getPixelRatio(),shadows:renderer.shadowMap.enabled},drawCalls:renderer.info.render.calls});
 
 window.__animationSnapshot=()=>{
  const position=node=>node.getWorldPosition(new THREE.Vector3()).toArray();
- return {clock:game.time,hitstop,contactSource,fox:{pelvis:position(actors.fox.pelvis),chestYaw:actors.fox.chest.rotation.y,hand:position(actors.fox.right.hand),shoulder:position(actors.fox.right.upper),tip:position(actors.fox.tip),feet:actors.fox.legs.map(l=>position(l.hand)),reaction:{...foxAnimator.reaction}},robot:{pelvis:position(actors.robot.pelvis),chestPitch:actors.robot.chest.rotation.x,chestRoll:actors.robot.chest.rotation.z,head:position(actors.robot.hammerHead),sole:position(actors.robot.sole),reaction:{...robotAnimator.reaction}},screen:{foxGround:project(game.player.x,0,game.player.z),robotGround:project(game.robot.x,0,game.robot.z),fox:project(game.player.x,1,game.player.z),robot:project(game.robot.x,1.8,game.robot.z)},axes:{right:{x:screenRight.x,z:screenRight.z},up:{x:screenUp.x,z:screenUp.z}}};
+ return {debug:hammerDebug?.snapshot()??null,clock:game.time,hitstop,contactSource,fox:{pelvis:position(actors.fox.pelvis),chestYaw:actors.fox.chest.rotation.y,hand:position(actors.fox.right.hand),shoulder:position(actors.fox.right.upper),tip:position(actors.fox.tip),feet:actors.fox.legs.map(l=>position(l.hand)),reaction:{...foxAnimator.reaction}},robot:{pelvis:position(actors.robot.pelvis),chestPitch:actors.robot.chest.rotation.x,chestRoll:actors.robot.chest.rotation.z,head:position(actors.robot.hammerHead),sole:position(actors.robot.sole),hand:position(actors.robot.right.hand),feet:actors.robot.legs.map(l=>position(l.hand)),reaction:{...robotAnimator.reaction}},screen:{foxGround:project(game.player.x,0,game.player.z),robotGround:project(game.robot.x,0,game.robot.z),fox:project(game.player.x,1,game.player.z),robot:project(game.robot.x,1.8,game.robot.z)},axes:{right:{x:screenRight.x,z:screenRight.z},up:{x:screenUp.x,z:screenUp.z}}};
 };

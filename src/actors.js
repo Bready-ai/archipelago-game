@@ -4,12 +4,49 @@ import * as THREE from 'three';
 export const GROUND_Y=.085;
 export const HAMMER_SHAFT=1.45;
 export const HAMMER_SOLE=.355;
+export const HAMMER_MOUNT_ANGLE=.82;
+export const HAMMER_REAR_GRIP=-.32;
+export const HAMMER_BRACE_X=.54;
 export const SWORD_TIP=1.36;
 export function createActors({materials:M,geometries:G,makeSign}) {
   const group=(parent,x=0,y=0,z=0)=>{const g=new THREE.Group();g.position.set(x,y,z);parent?.add(g);return g;};
   function mesh(geometry,material,parent,x,y,z,sx,sy=sx,sz=sx){const o=new THREE.Mesh(geometry,material);o.position.set(x,y,z);o.scale.set(sx,sy,sz);o.castShadow=o.receiveShadow=true;parent.add(o);return o;}
   const box=(m,p,x,y,z,sx,sy,sz)=>mesh(G.box,m,p,x,y,z,sx,sy,sz);
   const ball=(m,p,x,y,z,sx,sy=sx,sz=sx)=>mesh(G.sphere,m,p,x,y,z,sx,sy,sz);
+  function pressHammer(hand){
+    const hammer=group(hand);
+    hammer.name='press-hammer';
+    const shaft=mesh(G.cyl,M.cream,hammer,0,0,.68,.085,1.30,.085);
+    const grip=mesh(G.cyl,M.dark,hammer,0,0,-.09,.116,.55,.116);
+    const pommel=mesh(G.cyl,M.rust,hammer,0,0,-.37,.13,.08,.13);
+    for(const piece of [shaft,grip,pommel])piece.rotation.x=Math.PI/2;
+    const crossbar=mesh(G.cyl,M.cream,hammer,.30,0,HAMMER_REAR_GRIP,.074,.68,.074);
+    crossbar.rotation.z=Math.PI/2;
+    const collar=mesh(G.cyl,M.rust,hammer,0,0,1.14,.11,.14,.11);
+    collar.rotation.x=Math.PI/2;
+
+    // The steel eye and the striking face rotate with the shaft.
+    const pivot=group(hammer,0,0,HAMMER_SHAFT);
+    const pin=mesh(G.cyl,M.cream,pivot,0,0,0,.10,.72,.10);
+    pin.rotation.z=Math.PI/2;
+    box(M.rust,hammer,0,0,1.27,.62,.18,.16);
+    for(const x of [-.29,.29])box(M.rust,pivot,x,0,-.06,.105,.23,.27);
+
+    const hammerHead=group(pivot);
+    hammerHead.rotation.x=-HAMMER_MOUNT_ANGLE;
+    function section(material,profile){
+      const points=profile.map(([radius,height])=>new THREE.Vector2(radius,height));
+      const geometry=new THREE.LatheGeometry(points,8,Math.PI/8);
+      return mesh(geometry,material,hammerHead,0,0,0,1,1,1);
+    }
+    // A broad striking face, a neck at the eye and a smaller peen give the
+    // head a distinct silhouette even when it is only a few pixels wide.
+    section(M.cream,[[0,-HAMMER_SOLE],[.37,-HAMMER_SOLE],[.43,-.30],[.43,-.23]]);
+    section(M.metal,[[.43,-.23],[.27,-.16],[.23,-.075],[.23,.22],[.245,.32],[.245,.40],[.19,.45],[0,.45]]);
+    section(M.paint,[[.23,.12],[.26,.145],[.26,.205],[.23,.22]]);
+    const sole=group(hammerHead,0,-HAMMER_SOLE,0);
+    return {hammer,hammerHead,sole};
+  }
   function limb(parent,x,y,z,l1,l2,upperMat,lowerMat,width,handMat,robot=false){
     const upper=group(parent,x,y,z),lower=group(upper,0,-l1,0),hand=group(lower,0,-l2,0);
     box(upperMat,upper,0,-l1/2,0,width,l1*.88,width*1.1);
@@ -51,12 +88,9 @@ export function createActors({materials:M,geometries:G,makeSign}) {
     const legs=[-.53,.53].map(x=>{const leg=limb(pelvis,x,-.07,0,.46,.47,M.metal,paint,.37,null,true);box(M.dark,leg.hand,0,0,.12,.62,.26,.83);return leg;});
     for(const x of [-.37,.37]){const piston=mesh(G.cyl,M.cream,chest,x,.25,-.54,.065,.8,.065);piston.rotation.x=.23;}
     if(makeSign){const serial=makeSign('ПР-7','1986',.55,.32,'#d0bd82','#9f8047');serial.position.set(-.36,.36,.47);chest.add(serial);}
-    const hammer=group(right.hand);box(M.dark,hammer,0,0,.62,.13,.13,1.40);box(M.cream,hammer,.08,0,.62,.025,.025,1.15);
-    const hammerHead=group(hammer,0,0,HAMMER_SHAFT);box(paint,hammerHead,0,0,0,1.16,.60,.84);box(M.rust,hammerHead,0,-.315,0,1.25,.08,.95);
-    for(let x=-.42;x<.5;x+=.23){const stripe=box(M.dark,hammerHead,x,.02,.427,.105,.48,.015);stripe.rotation.z=-.4;}
-    const sole=group(hammerHead,0,-HAMMER_SOLE,0);
+    const {hammer,hammerHead,sole}=pressHammer(right.hand);
     const vent=new THREE.PointLight('#bfe8ae',.6,3);vent.position.set(0,.9,.5);chest.add(vent);
-    root.name='robot';hammer.name='press-hammer';
+    root.name='robot';
     return {root,visual,pelvis,spine,chest,head,right,left,legs,hammer,hammerHead,sole,paint};
   }
   const actors={fox:fox(),robot:robot()};

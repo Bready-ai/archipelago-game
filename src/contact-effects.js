@@ -1,6 +1,31 @@
 import * as THREE from 'three';
 import { C } from './combat.js';
 import { GROUND_Y } from './actors.js';
+import { sampleRobotPose } from './animation.js';
+
+// Bake the last fifth of a second in rig space. Even a low frame rate draws
+// the same short arc between the head and the last section of the shaft.
+export function createHammerTrail(rig){
+  const start=C.robotWindup-.20,count=32,vertices=[];
+  let previous;
+  for(let i=0;i<=count;i++){
+    const pose=sampleRobotPose('windup',start+.20*i/count);
+    const outer=pose.hammerHead,inner=outer.map((v,j)=>v*.80+pose.grip[j]*.20);
+    if(previous)vertices.push(...previous.inner,...previous.outer,...outer,...previous.inner,...outer,...inner);
+    previous={inner,outer};
+  }
+  const geo=new THREE.BufferGeometry();geo.setAttribute('position',new THREE.Float32BufferAttribute(vertices,3));
+  const mesh=new THREE.Mesh(geo,new THREE.MeshBasicMaterial({color:'#f9dfab',transparent:true,side:THREE.DoubleSide,depthWrite:false}));
+  rig.visual.add(mesh);mesh.visible=false;
+  return function update(state,t){
+    const time=state==='strike'?C.robotWindup+t:t;
+    mesh.visible=(state==='windup'||state==='strike')&&time>start&&time<C.robotWindup+.045;
+    if(!mesh.visible)return;
+    const end=Math.min(count,Math.floor(count*(time-start)/.20)),from=Math.max(0,Math.floor(count*(time-start-.045)/.20));
+    geo.setDrawRange(from*6,(end-from)*6);
+    mesh.material.opacity=.24*Math.min(1,(time-start)/.07);
+  };
+}
 
 export class ContactEffects {
   constructor(scene,quality,geometries,sectorGeometry){
